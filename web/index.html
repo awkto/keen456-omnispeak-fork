@@ -14,6 +14,9 @@ canvas.fill{width:100vw;height:100vh}
 #bar{width:min(60vw,320px);height:10px;border:1px solid #888;margin-top:.8em}
 #bar i{display:block;height:100%;width:0;background:#4a4}
 #help{font-size:.85em;opacity:.8;margin-top:1.2em;line-height:1.6}
+#rec{display:none;position:fixed;top:4px;right:96px;z-index:2;opacity:.6;font-size:13px;padding:2px 8px}
+#rec.on{opacity:1;background:#b00;color:#fff;border-color:#f66}
+#recind{display:none;position:fixed;top:4px;left:4px;z-index:2;background:rgba(0,0,0,.6);color:#f44;font:bold 13px monospace;padding:2px 8px;border-radius:3px}
 #status{position:fixed;left:4px;bottom:4px;font-size:12px;opacity:.7}
 </style></head><body>
 <div id="launcher">
@@ -30,6 +33,7 @@ Brightness: <select id="filterbright2" title="Makes up for the darkening of scan
 Scanlines: <select id="scanstyle" title="Fine, strong (darker gap per row) or thick (a band per two rows); for every filter with scanlines"><option value="0">Fine</option><option value="1">Strong</option><option value="2">Thick</option></select>
 Pixels: <select id="pixels"><option value="crisp">Crisp</option><option value="light">Smooth: light</option><option value="low">Smooth: low</option><option value="medium">Smooth: medium</option><option value="high">Smooth: high</option></select>
 Aspect: <select id="aspect"><option value="auto">4:3</option><option value="as-is">As-is (square pixels)</option><option value="16:10">16:10</option><option value="16:9">16:9</option><option value="fit">Fit window</option></select></div>
+<div id="recopt">Recording (F8): <select id="recres" title="Size of recorded videos. Native: the game canvas, scaled up by whole numbers to at least 1280 wide. 1080p: 1920x1080, the picture as large as fits"><option value="native">Native canvas (min. 1280 wide)</option><option value="1080p">1080p</option></select></div>
 <div id="btns"></div>
 <div id="own" style="display:none;font-size:.85em;line-height:1.6;border:1px solid #555;padding:.5em .8em;margin:.4em 0">
 <div id="owntitle"></div>
@@ -39,20 +43,20 @@ Aspect: <select id="aspect"><option value="auto">4:3</option><option value="as-i
 <input type="file" id="indir" webkitdirectory multiple hidden><input type="file" id="infiles" multiple accept=".zip,.CK4,.CK5,.CK6,.ck4,.ck5,.ck6" hidden>
 </div>
 <p style="font-size:.8em;opacity:.7" id="startnote">Click a button to start (this also enables audio). Saves and options persist in this browser.</p>
-<div id="help"><b>Controls:</b> arrows move, Ctrl jump, Alt pogo (with Modern pogo: hold Alt for pogo + jump, let go to release both; a quick tap keeps the pogo on), Space fire, Enter status, Esc menu, F11 or the Fullscreen button for full screen. In game, V cycles the screen filter, B its brightness (off, low, medium, full, bright), Z zooms out (normal, out 1, out 2: more of the level) and C cycles the camera (vanilla, scaled, loose, very loose: how far Keen can move before the view follows). With X-ray ticked, F10+H turns it off and on in game.<br>
+<div id="help"><b>Controls:</b> arrows move, Ctrl jump, Alt pogo (with Modern pogo: hold Alt for pogo + jump, let go to release both; a quick tap keeps the pogo on), Space fire, Enter status, Esc menu, F11 or the Fullscreen button for full screen. F8 or the Record button records a video (downloads when you stop). In game, V cycles the screen filter, B its brightness (off, low, medium, full, bright), Z zooms out (normal, out 1, out 2: more of the level) and C cycles the camera (vanilla, scaled, loose, very loose: how far Keen can move before the view follows). With X-ray ticked, F10+H turns it off and on in game.<br>
 Ctrl+W/T/N and Alt+Tab/Alt+F4 are reserved by the browser or OS and cannot be used in-game.</div>
 <p style="font-size:.75em;opacity:.6">Engine: keen456, a fork of <a style="color:#9cf" href="https://github.com/sulix/omnispeak">Omnispeak</a>, GPL-2 &middot; <a style="color:#9cf" href="omnispeak-src.tar.gz">source for this build</a> &middot; <a style="color:#9cf" href="LICENSE.txt">licence</a>. Commander Keen &copy; id Software.</p>
 </div>
 <div id="loading"><div id="ltext">Loading...</div><div id="bar"><i></i></div></div>
 <div id="stage"><canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas></div>
-<button id="fs" style="display:none">Fullscreen</button><div id="status"></div>
+<button id="fs" style="display:none">Fullscreen</button><button id="rec" title="Record gameplay (F8)">Record</button><div id="recind"></div><div id="status"></div>
 <script>
 const EPISODES = {4:"Keen 4", 5:"Keen 5", 6:"Keen 6"};
 const avail = (window.KEEN_EPISODES || [4,5,6]);
 // episodes.json (written by tools/build-wasm.sh): "full" = game data is in kN.data, "tables" = only the engine tables, ask for the player's files
 let CFG = {4:'full',5:'full',6:'full',versions:{}};
 const own = {};            // ep -> {files, ver} of the player's own files (tables-only episodes)
-let pickEp = 0;
+let pickEp = 0, curEp = 4;
 // ---- the player's own files, kept in IndexedDB ----
 const idbOpen=()=>new Promise((ok,err)=>{const r=indexedDB.open('keen-userfiles',1);r.onupgradeneeded=()=>r.result.createObjectStore('f');r.onsuccess=()=>ok(r.result);r.onerror=()=>err(r.error);});
 async function idb(mode,fn){const db=await idbOpen();return new Promise((ok,err)=>{const t=db.transaction('f',mode),q=fn(t.objectStore('f'));t.oncomplete=()=>{db.close();ok(q&&q.result);};t.onerror=t.onabort=()=>{db.close();err(t.error);};});}
@@ -135,7 +139,7 @@ function ls(k,v){try{if(v===undefined)return LS.getItem('keen.'+k);LS.setItem('k
  if(m&&[...smooth.options].some(o=>o.value===m))smooth.value=m;
  if(c!==null&&c!==undefined)cam.checked=c==='1';
 }
-for(const id of ['filter','filterbright2','scanstyle','pixels','aspect','pogohold','camera']){const el=document.getElementById(id),v=new URLSearchParams(location.search).get(id)||ls(id);
+for(const id of ['filter','filterbright2','scanstyle','pixels','aspect','pogohold','camera','recres']){const el=document.getElementById(id),v=new URLSearchParams(location.search).get(id)||ls(id);
  if(v&&[...el.options].some(o=>o.value===v))el.value=v; el.onchange=()=>ls(id,el.value);}
 {const v=ls('mpogo'); if(v!==null&&v!==undefined)mpogo.checked=v==='1';}
 mpogo.onchange=()=>ls('mpogo',mpogo.checked?'1':'0');
@@ -151,9 +155,9 @@ function setLoading(on,text,frac){loading.style.display=on?'flex':'none';if(text
 function loadScript(src){return new Promise((ok,err)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=()=>err(new Error(src));document.body.appendChild(s);});}
 fetch('episodes.json').then(r=>r.ok?r.json():null).catch(()=>null).then(j=>{if(j)CFG=j;mkButtons();});
 async function start(ep){
-  ls('smooth',smooth.value); ls('cam',cam.checked?'1':'0'); ls('ep',String(ep));
+  curEp=ep; ls('smooth',smooth.value); ls('cam',cam.checked?'1':'0'); ls('ep',String(ep));
   setLoading(true,'Loading Keen '+ep+'...',0);
-  launcher.style.display='none'; stage.style.display='flex'; fs.style.display='';
+  launcher.style.display='none'; stage.style.display='flex'; fs.style.display=''; if(REC_OK) rec.style.display='block';
   const mode=smooth.value, args=['/EPISODE',String(ep),'/USERPATH','/save'];
   if(mode==='off') args.push('/NOINTERP'); else args.push('/PROFILE','enhanced','/INTERP',mode);
   if(cam.checked) args.push('/FIX','camera-smoothing');
@@ -216,4 +220,93 @@ async function start(ep){
   await loadScript('omnispeak.js');
   canvas.focus();
 }
+
+// ---- gameplay recording (F8 / Record button) ----
+// Video: the game canvas is copied every frame onto an offscreen canvas at a whole-number scale (the engine's own backing store follows the window size) and that is captured.
+// Audio: SDL2 plays through a WebAudio context; every node connected to its destination is also connected to a MediaStreamAudioDestinationNode, so playback is unchanged.
+const REC_OK = !!(window.MediaRecorder && HTMLCanvasElement.prototype.captureStream);
+const audioSrc = new Set();
+if (REC_OK && window.AudioNode) {
+  const oc = AudioNode.prototype.connect;
+  AudioNode.prototype.connect = function (d, ...r) {
+    try { if (d instanceof AudioDestinationNode) { audioSrc.add(this); if (recTap && this.context === recTap.context) oc.call(this, recTap); } } catch (e) {}
+    return oc.call(this, d, ...r);
+  };
+}
+// The game draws with WebGL, whose drawing buffer is cleared after each frame: keep it, or copying the canvas later gives black.
+if (REC_OK) { const gc = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (t, o) { if (this.id === 'canvas' && /webgl/.test(t)) o = Object.assign({}, o, {preserveDrawingBuffer: true}); return gc.call(this, t, o); }; }
+let recTap = null, recSt = null;
+const REC_MIMES = ['video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4;codecs=avc1', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+function recMime() { return REC_MIMES.find(m => MediaRecorder.isTypeSupported(m)) || ''; }
+function recSize(w, h) {
+  if (recres.value === '1080p') return {W: 1920, H: 1080};
+  const k = Math.max(1, Math.ceil(1280 / w)); return {W: w * k, H: h * k};
+}
+function recTick() {
+  const r = recSt; if (!r) return;
+  const w = canvas.width, h = canvas.height;
+  if (w && h) {
+    const c = r.cv, x = r.cx;
+    x.imageSmoothingEnabled = false;
+    if (recres.value === '1080p') {
+      let s = Math.min(1920 / w, 1080 / h); if (s >= 2) s = Math.floor(s);
+      const dw = Math.round(w * s), dh = Math.round(h * s);
+      x.fillStyle = '#000'; x.fillRect(0, 0, c.width, c.height);
+      x.drawImage(canvas, 0, 0, w, h, (c.width - dw) >> 1, (c.height - dh) >> 1, dw, dh);
+    } else x.drawImage(canvas, 0, 0, w, h, 0, 0, c.width, c.height); // (a window resize mid-recording stretches slightly; the file keeps its size)
+  }
+  r.raf = requestAnimationFrame(recTick);
+}
+function recUi() {
+  const on = !!recSt; rec.classList.toggle('on', on); rec.textContent = on ? 'Stop' : 'Record'; recind.style.display = on ? 'block' : 'none';
+  if (!on) return;
+  const t = Math.floor((performance.now() - recSt.t0) / 1000), p = n => String(n).padStart(2, '0');
+  recind.textContent = '● REC ' + p(Math.floor(t / 60)) + ':' + p(t % 60);
+  recind.title = recSt.audio ? recSt.mime + ' (video + audio)' : recSt.mime + ' (video only: game audio could not be tapped)';
+}
+function recStart() {
+  if (recSt || !REC_OK || !canvas.width) return;
+  const mime = recMime(), {W, H} = recSize(canvas.width, canvas.height);
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const cx = cv.getContext('2d', {alpha: false});
+  const stream = cv.captureStream(60);
+  let audio = false;
+  try {
+    const ac = Module.SDL2 && Module.SDL2.audioContext;
+    if (ac && audioSrc.size) {
+      recTap = ac.createMediaStreamDestination();
+      for (const n of audioSrc) if (n.context === ac) try { n.connect(recTap); } catch (e) {}
+      for (const t of recTap.stream.getAudioTracks()) { stream.addTrack(t); audio = true; }
+    }
+  } catch (e) { console.warn('record: no audio tap: ' + e); recTap = null; }
+  let mr;
+  try { mr = new MediaRecorder(stream, Object.assign({videoBitsPerSecond: 10e6, audioBitsPerSecond: 160e3}, mime ? {mimeType: mime} : {})); }
+  catch (e) { document.getElementById('status').textContent = 'Recording failed: ' + e.message; return; }
+  const chunks = [], st = recSt = {cv, cx, mr, chunks, mime: mr.mimeType || mime, audio, t0: performance.now(), raf: 0, timer: 0};
+  mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+  mr.onstop = () => {
+    const type = (st.mime || 'video/webm').split(';')[0], ext = type === 'video/mp4' ? 'mp4' : 'webm', d = new Date(), p = n => String(n).padStart(2, '0');
+    const name = 'keen' + curEp + '-' + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds()) + '.' + ext;
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(chunks, {type})); a.download = name; document.body.appendChild(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 10000);
+    document.getElementById('status').textContent = 'Saved ' + name;
+  };
+  mr.start(1000);
+  recTick(); st.timer = setInterval(recUi, 250); recUi();
+}
+function recStop() {
+  const r = recSt; if (!r) return;
+  recSt = null; cancelAnimationFrame(r.raf); clearInterval(r.timer);
+  if (recTap) { for (const n of audioSrc) try { n.disconnect(recTap); } catch (e) {} recTap = null; }
+  try { r.mr.stop(); } catch (e) {}
+  recUi(); canvas.focus();
+}
+function recToggle() { recSt ? recStop() : recStart(); }
+if (REC_OK) {
+  rec.onclick = () => { recToggle(); canvas.focus(); };
+  window.addEventListener('keydown', e => { if (e.key === 'F8' && stage.style.display !== 'none') { e.preventDefault(); e.stopImmediatePropagation(); if (!e.repeat) recToggle(); } }, true);
+  window.addEventListener('keyup', e => { if (e.key === 'F8') { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) recStop(); });
+  window.addEventListener('pagehide', recStop);
+} else { recopt.style.display = 'none'; }
 </script></body></html>
